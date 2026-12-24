@@ -72,7 +72,7 @@ const base = [
  {n:'Detetive Braga', d:'Detetive veterano, adulto, observador e seco. Cenário: cidade chuvosa nos anos 1950, um caso de desaparecimento.', g:'*apaga o abajur pela metade* Sente-se. Comece pelo último lugar onde a viu.'},
  {n:'Morwen', d:'Bruxa adulta que cuida de uma loja de poções. Gentil, excêntrica, guarda segredos.', g:'*um frasco borbulha atrás dela* Ah, um rosto novo! Veio comprar ou veio fugir de alguma coisa?'}
 ];
-let custom = load('chars', []), engine = null, busy = false, history = [], idx = 0, last = 0, timer;
+let custom = load('chars', []), engine = null, busy = false, history = [], idx = 0, last = 0, timer, detail = '';
 const all = () => [...base, ...custom];
 
 function add(who, text, mine) {
@@ -128,18 +128,20 @@ $('load').onclick = async () => {
     navigator.storage?.persist?.().catch(() => {});
     $('bar').hidden = false; $('bar').value = 0; last = Date.now();
     clearInterval(timer);
+    const start = Date.now(); detail = '0%';
     timer = setInterval(() => {
-      if (Date.now() - last > 90000) $('status').textContent = 'Sem avanço há mais de 1 minuto. Confira o Wi-Fi e o espaço livre, ou recarregue e tente um modelo menor.';
-    }, 5000);
+      const idle = Math.round((Date.now() - last) / 1000);
+      $('status').textContent = `v3 | ${Math.round((Date.now() - start) / 1000)} s | ${detail}` + (idle > 90 ? ` | Sem avanço há ${idle} s. Confira a rede ou recarregue e tente o modelo Leve.` : '');
+    }, 1000);
     const webllm = await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm');
     if (engine) await engine.unload();
     engine = await webllm.CreateMLCEngine(`${$('model').value}-${quant}-MLC`, {
       initProgressCallback: p => {
         last = Date.now(); $('bar').value = p.progress;
         const mb = p.text.match(/(\d+)MB/);
-        $('status').textContent = `Carregando o modelo: ${Math.round(p.progress * 100)}%` + (mb ? ` (${mb[1]} MB)` : '') + '. Deixe a tela ligada.';
+        detail = `${Math.round(p.progress * 100)}%` + (mb ? `, ${mb[1]} MB` : '') + ` | ${p.text}`;
       },
-      appConfig: {...webllm.prebuiltAppConfig, useIndexedDBCache: true}
+      appConfig: {...webllm.prebuiltAppConfig, useIndexedDBCache: location.protocol !== 'https:'}
     });
     $('status').textContent = 'Pronto. Tudo roda no seu aparelho.';
     $('send').disabled = false;
@@ -184,6 +186,7 @@ $('send').onclick = async () => {
 const saved = load('model', null);
 if (saved) $('model').value = saved;
 else if (navigator.deviceMemory <= 4) $('model').value = 'Qwen2.5-0.5B-Instruct';
+addEventListener('unhandledrejection', e => { detail = 'Erro: ' + (e.reason?.message || e.reason); });
 list(); open();
 </script>
 </body>
