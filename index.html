@@ -5,50 +5,85 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Coxia: RP com IA no seu aparelho</title>
 <style>
-:root{color-scheme:light dark;--bg:#eef0f6;--card:#fff;--ink:#1d1b33;--soft:#62607a;--line:#d3d4e2;--acc:#5b3fd1}
-@media(prefers-color-scheme:dark){:root{--bg:#171528;--card:#232039;--ink:#eeecfa;--soft:#a9a5c6;--line:#39355a;--acc:#a58bff}}
+:root{color-scheme:light dark;--bg:#f2eef4;--card:#fff;--ink:#241a2e;--soft:#6d6078;--line:#ddd3e3;--acc:#8a2d5c;--on:#fff}
+@media(prefers-color-scheme:dark){:root{--bg:#150f1c;--card:#241a30;--ink:#f3ecf6;--soft:#b3a3c0;--line:#3b2c4a;--acc:#f0b35a;--on:#241603}}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
-body{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;display:flex;flex-direction:column;max-width:720px;margin:auto}
-header,footer{padding:10px 12px}
-header{border-bottom:1px solid var(--line)}
-h1{font:italic 700 1.5rem Georgia,serif;margin:0 0 6px}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif;display:flex;flex-direction:column;max-width:720px;margin:auto}
+header{padding:10px 12px;background:var(--card);border-radius:0 0 20px 20px;border-bottom:3px solid var(--acc)}
+.top{display:flex;align-items:center;gap:10px}
+h1{font:italic 700 1.5rem Georgia,serif;margin:0}
+#who{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--soft)}
+progress{width:100%}
+#menu{max-height:85dvh;overflow-y:auto;padding:14px}
+details{border-bottom:1px solid var(--line);padding:4px 0}
+details details{margin-left:12px;border:0}
+summary{padding:10px 0;font-weight:600;cursor:pointer}
+#menu select,#menu button,#menu input,#menu textarea{display:block;width:100%;margin:0 0 8px}
+#menu #close{margin:12px 0 0}
 .row{display:flex;gap:8px}
-select,button,input,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px;min-width:0}
+select,button,input,textarea{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:9px 12px;min-width:0}
 select,textarea{flex:1}
 button{cursor:pointer}
-button.main{background:var(--acc);color:var(--bg);border-color:var(--acc)}
-button:disabled{opacity:.5}
-#status{color:var(--soft);font-size:.85rem;margin-top:6px}
-#chat{flex:1;overflow-y:auto;padding:12px}
-.msg{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 14px}
+button:active{transform:scale(.97)}
+button:disabled{opacity:.45}
+button.main{background:var(--acc);color:var(--on);border-color:var(--acc);font-weight:600}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+#status{color:var(--soft);font-size:.8rem;margin-top:6px;text-align:center;overflow-wrap:anywhere}
+progress{accent-color:var(--acc)}
+#chat{flex:1;overflow-y:auto;padding:14px 12px}
+.msg{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 auto 12px 0;width:fit-content;max-width:90%;background:var(--card);padding:10px 14px;border-radius:4px 18px 18px 18px}
 .msg b{display:block;color:var(--acc);font-family:Georgia,serif}
-.msg em{color:var(--soft)}
-.user{margin-left:15%;background:var(--card);border-radius:12px;padding:8px 12px}
-dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;width:min(92vw,480px)}
-dialog input,dialog textarea{width:100%;margin-bottom:8px;background:var(--bg)}
+.msg em{color:var(--soft);font-family:Georgia,serif}
+.msg.user{margin-right:0;margin-left:auto;border:1px solid var(--acc);background:none;border-radius:18px 4px 18px 18px}
+footer{padding:10px 12px calc(10px + env(safe-area-inset-bottom))}
+footer textarea{resize:none;background:var(--card);border-radius:20px}
+footer button{border-radius:20px}
+dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:18px;width:min(92vw,480px)}
+dialog::backdrop{background:#0009}
+dialog input,dialog textarea{width:100%;margin-bottom:8px}
+label{display:block;margin-bottom:8px}
+input[type=range]{accent-color:var(--acc)}
 </style>
 </head>
 <body>
 <header>
-  <h1>Coxia</h1>
-  <div class="row">
+  <div class="top"><h1>Coxia</h1><span id="who"></span><button id="open">☰ Menu</button></div>
+  <progress id="bar" max="1" value="0" hidden></progress>
+  <div id="status">Abra o Menu, entre em Modelo e toque em Carregar.</div>
+</header>
+<dialog id="menu">
+  <details name="m" open><summary>Modelo</summary>
     <select id="model" aria-label="Modelo">
-      <option value="SmolLM2-360M-Instruct">Muito leve (fraco em português)</option>
+      <option value="SmolLM2-360M-Instruct">Muito leve</option>
       <option value="Qwen2.5-0.5B-Instruct">Leve</option>
       <option value="Qwen2.5-1.5B-Instruct" selected>Equilibrado (~1 GB)</option>
-      <option value="Llama-3.2-3B-Instruct">Melhor (~2 GB, aparelho forte)</option>
+      <option value="Llama-3.2-3B-Instruct">Melhor (~2 GB)</option>
     </select>
     <button class="main" id="load">Carregar</button>
-  </div>
-  <div class="row" style="margin-top:8px">
+  </details>
+  <details name="m"><summary>Personagem</summary>
     <select id="char" aria-label="Personagem"></select>
-    <button id="new">Criar</button>
-    <button id="clear">Recomeçar</button>
-  </div>
-  <progress id="bar" max="1" value="0" hidden style="width:100%"></progress>
-  <div id="status">Escolha um modelo e toque em Carregar. O download acontece só na primeira vez.</div>
-</header>
+    <button id="new">Criar novo</button><button id="edit">Editar ou apagar</button>
+  </details>
+  <details name="m"><summary>Conversa</summary>
+    <button id="regen">Outra resposta</button><button id="undo">Desfazer</button><button id="clear">Recomeçar</button><button id="export">Exportar</button>
+  </details>
+  <details name="m"><summary>Ajustes</summary>
+    <details><summary>Seu personagem</summary>
+      <input id="me" placeholder="Seu nome no RP" maxlength="40">
+      <textarea id="about" rows="3" placeholder="Quem é o seu personagem"></textarea>
+    </details>
+    <details><summary>Memória da cena</summary>
+      <textarea id="scene" rows="4" placeholder="Fatos que a IA deve lembrar sempre"></textarea>
+    </details>
+    <details><summary>Estilo das respostas</summary>
+      <label>Criatividade <input id="temp" type="range" min="0.3" max="1.1" step="0.05"></label>
+      <label>Tamanho <input id="len" type="range" min="100" max="500" step="50"></label>
+    </details>
+  </details>
+  <button id="close" class="main">Voltar à conversa</button>
+</dialog>
 <main id="chat"></main>
 <footer class="row">
   <textarea id="input" rows="2" placeholder="Fale ou aja: *abro a porta*"></textarea>
@@ -59,7 +94,7 @@ dialog input,dialog textarea{width:100%;margin-bottom:8px;background:var(--bg)}
     <input id="n" placeholder="Nome" maxlength="40">
     <textarea id="d" rows="4" placeholder="Personalidade, história, cenário e jeito de falar"></textarea>
     <textarea id="g" rows="2" placeholder="Primeira fala"></textarea>
-    <div class="row"><button class="main" value="ok">Salvar personagem</button><button value="no">Cancelar</button></div>
+    <div class="row"><button class="main" value="ok">Salvar personagem</button><button value="no">Cancelar</button><button value="del">Apagar</button></div>
   </form>
 </dialog>
 <script type="module">
@@ -72,7 +107,7 @@ const base = [
  {n:'Detetive Braga', d:'Detetive veterano, adulto, observador e seco. Cenário: cidade chuvosa nos anos 1950, um caso de desaparecimento.', g:'*apaga o abajur pela metade* Sente-se. Comece pelo último lugar onde a viu.'},
  {n:'Morwen', d:'Bruxa adulta que cuida de uma loja de poções. Gentil, excêntrica, guarda segredos.', g:'*um frasco borbulha atrás dela* Ah, um rosto novo! Veio comprar ou veio fugir de alguma coisa?'}
 ];
-let custom = load('chars', []), engine = null, busy = false, history = [], idx = 0, last = 0, timer, detail = '';
+let custom = load('chars', []), engine = null, busy = false, history = [], idx = 0, last = 0, editing = -1, timer, detail = '';
 const all = () => [...base, ...custom];
 
 function add(who, text, mine) {
@@ -92,6 +127,7 @@ function paint(el, text) {
 }
 function open() {
   const c = all()[idx];
+  $('who').textContent = c.n;
   history = load('chat:' + c.n, [{role:'assistant', content:c.g}]);
   $('chat').replaceChildren();
   history.forEach(m => add(m.role === 'user' ? 'Você' : c.n, m.content, m.role === 'user'));
@@ -108,12 +144,20 @@ function list() {
 
 $('char').onchange = e => { idx = +e.target.value; open() };
 $('clear').onclick = () => { if (!busy) { save('chat:' + all()[idx].n, undefined ?? null); open() } };
-$('new').onclick = () => { if (!busy) $('dlg').showModal() };
+$('new').onclick = () => {
+  if (busy) return;
+  editing = -1; $('n').value = $('d').value = $('g').value = '';
+  $('dlg').returnValue = ''; $('dlg').showModal();
+};
 $('dlg').onclose = () => {
   const n = $('n').value.trim(), d = $('d').value.trim();
+  if ($('dlg').returnValue === 'del' && editing >= 0 && !busy) {
+    custom.splice(editing, 1); save('chars', custom); idx = 0; list(); return open();
+  }
   if ($('dlg').returnValue !== 'ok' || !n || !d) return;
-  custom.push({n, d, g: $('g').value.trim() || '*olha para você* Olá.'});
-  save('chars', custom); idx = all().length - 1; list(); open();
+  const c = {n, d, g: $('g').value.trim() || '*olha para você* Olá.'};
+  if (editing >= 0) custom[editing] = c; else custom.push(c);
+  save('chars', custom); idx = base.length + (editing >= 0 ? editing : custom.length - 1); list(); open();
 };
 
 $('load').onclick = async () => {
@@ -131,7 +175,7 @@ $('load').onclick = async () => {
     const start = Date.now(); detail = '0%';
     timer = setInterval(() => {
       const idle = Math.round((Date.now() - last) / 1000);
-      $('status').textContent = `v3 | ${Math.round((Date.now() - start) / 1000)} s | ${detail}` + (idle > 90 ? ` | Sem avanço há ${idle} s. Confira a rede ou recarregue e tente o modelo Leve.` : '');
+      $('status').textContent = `v6 | ${Math.round((Date.now() - start) / 1000)} s | ${detail}` + (idle > 90 ? ` | Sem avanço há ${idle} s. Confira a rede ou recarregue e tente o modelo Leve.` : '');
     }, 1000);
     const webllm = await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm');
     if (engine) await engine.unload();
@@ -166,10 +210,20 @@ $('send').onclick = async () => {
   const out = add(c.n, '…');
   let reply = '';
   try {
-    const system = `Você interpreta ${c.n} em um roleplay. ${c.d}\nResponda em português, sempre como ${c.n}, com ações entre *asteriscos*, em no máximo 2 parágrafos curtos. Nunca fale nem decida pelo usuário. Nunca produza conteúdo sexual envolvendo menores.`;
+    const system = `Isto é um roleplay de ficção.
+Seu papel: você é ${c.n}. ${c.d}
+O outro papel: o usuário é outra pessoa, que contracena com você. Ele NÃO é ${c.n}; nunca o chame por esse nome.${cfg.me ? ` O nome dele é ${cfg.me}.` : ''} ${cfg.about}
+Fatos importantes: ${cfg.scene || 'nenhum extra'}
+Como responder:
+- Fale em primeira pessoa, como ${c.n}, em português do Brasil.
+- Reaja diretamente à última mensagem e lembre o que já aconteceu na cena.
+- Ações entre *asteriscos*. No máximo 2 parágrafos curtos.
+- Não fale nem decida pelo usuário. Não dê sermões nem saia do personagem.
+- Conflito, perigo e temas sombrios fazem parte da história. Nunca produza conteúdo sexual envolvendo menores.
+Exemplo: se o usuário disser "oi", cumprimente-o do seu jeito e avance a cena.`;
     const stream = await engine.chat.completions.create({
       messages: [{role:'system', content:system}, ...recent()],
-      stream: true, temperature: .75, top_p: .9, frequency_penalty: .5, presence_penalty: .3, max_tokens: 250
+      stream: true, temperature: +cfg.temp, top_p: .9, frequency_penalty: .3, max_tokens: +cfg.len
     });
     for await (const part of stream) {
       reply += part.choices[0]?.delta?.content || '';
@@ -187,6 +241,37 @@ const saved = load('model', null);
 if (saved) $('model').value = saved;
 else if (navigator.deviceMemory <= 4) $('model').value = 'Qwen2.5-0.5B-Instruct';
 addEventListener('unhandledrejection', e => { detail = 'Erro: ' + (e.reason?.message || e.reason); });
+const cfg = {me:'', about:'', scene:'', temp:'0.65', len:'250', ...load('cfg', {})};
+for (const k in cfg) { $(k).value = cfg[k]; $(k).oninput = () => { cfg[k] = $(k).value.trim(); save('cfg', cfg) } }
+$('open').onclick = () => $('menu').showModal();
+$('close').onclick = () => $('menu').close();
+for (const id of ['load','new','edit','regen','undo','clear','export']) $(id).addEventListener('click', () => $('menu').close());
+function back() {
+  if (busy) return;
+  const i = history.findLastIndex(m => m.role === 'user');
+  if (i < 0) return;
+  const text = history[i].content;
+  history = history.slice(0, i);
+  save('chat:' + all()[idx].n, history); open();
+  return text;
+}
+$('undo').onclick = () => { const t = back(); if (t) $('input').value = t };
+$('regen').onclick = () => {
+  if (!engine) return $('status').textContent = 'Carregue um modelo primeiro.';
+  const t = back(); if (t) { $('input').value = t; $('send').click() }
+};
+$('export').onclick = () => {
+  const c = all()[idx], a = document.createElement('a');
+  const txt = history.map(m => `${m.role === 'user' ? cfg.me || 'Você' : c.n}: ${m.content}`).join('\n\n');
+  a.href = URL.createObjectURL(new Blob([txt], {type:'text/plain'}));
+  a.download = `coxia-${c.n}.txt`; a.click();
+};
+$('edit').onclick = () => {
+  if (busy) return;
+  const c = all()[idx]; editing = idx - base.length;
+  $('n').value = c.n; $('d').value = c.d; $('g').value = c.g;
+  $('dlg').returnValue = ''; $('dlg').showModal();
+};
 list(); open();
 </script>
 </body>
