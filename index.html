@@ -45,6 +45,7 @@ dialog input,dialog textarea{width:100%;margin-bottom:8px}
 label{display:block;margin-bottom:8px}
 input[type=range]{accent-color:var(--acc)}
 </style>
+  <script type="module" crossorigin src="/coxia/assets/index-BicDXfw9.js"></script>
 </head>
 <body>
 <header>
@@ -63,6 +64,8 @@ input[type=range]{accent-color:var(--acc)}
       <option value="Qwen3.5-9B-compute">RP flexível 9B (download ~5,1 GB; GPU ~6,3 GB)</option>
     </select>
     <button class="main" id="load">Carregar</button>
+    <button id="bg-download">Baixar em segundo plano</button>
+    <small>Se o navegador não oferecer downloads em segundo plano, Coxia tentará carregar com a página aberta.</small>
   </details>
   <details name="m"><summary>Personagem</summary>
     <select id="char" aria-label="Personagem"></select>
@@ -70,6 +73,18 @@ input[type=range]{accent-color:var(--acc)}
   </details>
   <details name="m"><summary>Conversa</summary>
     <button id="regen">Outra resposta</button><button id="undo">Desfazer</button><button id="clear">Recomeçar</button><button id="export">Exportar</button>
+  </details>
+  <details name="m"><summary>Imagem local da cena</summary>
+    <p><strong>Experimental:</strong> SD-Turbo é carregado sob demanda (~2,5 GB no primeiro uso). Requer WebGPU e espaço/RAM livres. A geração roda no aparelho; esta integração não envia prompts a um serviço de geração. Não feche a página durante o carregamento.</p>
+    <button id="imageRefresh">Atualizar texto com a cena atual</button>
+    <textarea id="imagePrompt" rows="3" maxlength="1800" placeholder="O que deve aparecer na imagem? Ex.: a capitã aponta para uma ilha ao pôr do sol"></textarea>
+    <button class="main" id="imageGenerate">Preparar e gerar (download grande)</button>
+    <button id="imageCancel" hidden>Cancelar geração</button>
+    <progress id="imageBar" max="1" value="0" hidden></progress>
+    <div id="imageStatus" role="status" aria-live="polite">Nada foi baixado. A imagem só será gerada quando você tocar no botão.</div>
+    <figure id="imageFigure" hidden><img id="imageResult" alt="Imagem gerada localmente para a cena" style="display:block;width:100%;height:auto;border-radius:12px"></figure>
+    <a id="imageDownload" hidden download="coxia-cena.png">Baixar imagem</a>
+    <p>Esta implementação usa WebGPU, não NPU. O texto da imagem é montado no navegador a partir da cena e do seu pedido; você pode revisá-lo/editar acima antes de gerar.</p>
   </details>
   <details name="m"><summary>Ajustes</summary>
     <details><summary>Seu personagem</summary>
@@ -99,196 +114,5 @@ input[type=range]{accent-color:var(--acc)}
     <div class="row"><button class="main" value="ok">Salvar personagem</button><button value="no">Cancelar</button><button value="del">Apagar</button></div>
   </form>
 </dialog>
-<script type="module">
-const $ = id => document.getElementById(id);
-const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
-const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} };
-
-const base = [
- {n:'Iara', d:'Capitã adulta de um navio voador. Sarcástica, corajosa, leal. Cenário: céu de um mundo de ilhas flutuantes.', g:'*ajusta o leme sem olhar para trás* Clandestino no meu navio? Me dê um bom motivo para não te deixar na próxima ilha.'},
- {n:'Detetive Braga', d:'Detetive veterano, adulto, observador e seco. Cenário: cidade chuvosa nos anos 1950, um caso de desaparecimento.', g:'*apaga o abajur pela metade* Sente-se. Comece pelo último lugar onde a viu.'},
- {n:'Morwen', d:'Bruxa adulta que cuida de uma loja de poções. Gentil, excêntrica, guarda segredos.', g:'*um frasco borbulha atrás dela* Ah, um rosto novo! Veio comprar ou veio fugir de alguma coisa?'}
-];
-let custom = load('chars', []), engine = null, flexibleLoaded = false, busy = false, history = [], idx = 0, last = 0, editing = -1, timer, detail = '';
-const all = () => [...base, ...custom];
-
-function add(who, text, mine) {
-  const el = document.createElement('div');
-  el.className = 'msg' + (mine ? ' user' : '');
-  const b = document.createElement('b'); b.textContent = who;
-  const body = document.createElement('span');
-  el.append(b, body); paint(body, text);
-  $('chat').append(el); $('chat').scrollTop = 1e9;
-  return body;
-}
-function paint(el, text) {
-  el.replaceChildren(...text.split(/(\*[^*]+\*)/).map(p => {
-    if (!/^\*[^*]+\*$/.test(p)) return document.createTextNode(p);
-    const e = document.createElement('em'); e.textContent = p.slice(1,-1); return e;
-  }));
-}
-function open() {
-  const c = all()[idx];
-  $('who').textContent = c.n;
-  history = load('chat:' + c.n, [{role:'assistant', content:c.g}]);
-  $('chat').replaceChildren();
-  history.forEach(m => add(m.role === 'user' ? 'Você' : c.n, m.content, m.role === 'user'));
-}
-function recent() {
-  let size = 0, i = history.length;
-  while (i > 0 && size + history[i-1].content.length < 6000) size += history[--i].content.length;
-  return history.slice(Math.min(i, history.length - 1));
-}
-function list() {
-  $('char').replaceChildren(...all().map((c,i) => new Option(c.n, i)));
-  $('char').value = idx;
-}
-
-$('char').onchange = e => { idx = +e.target.value; open() };
-$('clear').onclick = () => { if (!busy) { save('chat:' + all()[idx].n, undefined ?? null); open() } };
-$('new').onclick = () => {
-  if (busy) return;
-  editing = -1; $('n').value = $('d').value = $('g').value = '';
-  $('dlg').returnValue = ''; $('dlg').showModal();
-};
-$('dlg').onclose = () => {
-  const n = $('n').value.trim(), d = $('d').value.trim();
-  if ($('dlg').returnValue === 'del' && editing >= 0 && !busy) {
-    custom.splice(editing, 1); save('chars', custom); idx = 0; list(); return open();
-  }
-  if ($('dlg').returnValue !== 'ok' || !n || !d) return;
-  const c = {n, d, g: $('g').value.trim() || '*olha para você* Olá.'};
-  if (editing >= 0) custom[editing] = c; else custom.push(c);
-  save('chars', custom); idx = base.length + (editing >= 0 ? editing : custom.length - 1); list(); open();
-};
-
-$('load').onclick = async () => {
-  if (!navigator.gpu) return $('status').textContent = 'Este navegador não tem WebGPU. Use um Chrome ou Edge atualizado.';
-  $('load').disabled = true; $('send').disabled = true;
-  try {
-    const gpu = await navigator.gpu.requestAdapter();
-    if (!gpu) throw new Error('GPU não disponível');
-    const selected = $('model').value;
-    const flexible = /^Qwen3\.5-(4B|9B)-compute$/.test(selected);
-    if (flexible && !gpu.features.has('shader-f16')) throw new Error('O modelo RP flexível precisa de uma GPU com shader-f16. Tente um modelo menor');
-    const quant = gpu.features.has('shader-f16') ? 'q4f16_1' : 'q4f32_1';
-    $('status').textContent = 'Preparando…';
-    save('model', $('model').value);
-    navigator.storage?.persist?.().catch(() => {});
-    $('bar').hidden = false; $('bar').value = 0; last = Date.now();
-    clearInterval(timer);
-    const start = Date.now(); detail = '0%';
-    timer = setInterval(() => {
-      const idle = Math.round((Date.now() - last) / 1000);
-      $('status').textContent = `v6 | ${Math.round((Date.now() - start) / 1000)} s | ${detail}` + (idle > 90 ? ` | Sem avanço há ${idle} s. Confira a rede ou recarregue e tente o modelo Leve.` : '');
-    }, 1000);
-    const webllm = flexible
-      ? await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.84/+esm')
-      : await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm');
-    if (engine) await engine.unload();
-    const size = flexible ? selected.match(/-(4B|9B)-/)[1] : '';
-    const modelId = flexible ? `Qwen3.5-${size}-compute-q4f16_1-MLC` : `${selected}-${quant}-MLC`;
-    const modelList = flexible ? [...webllm.prebuiltAppConfig.model_list, {
-      model: `https://huggingface.co/Leyten/Qwen3.5-${size}-compute-q4f16_1-MLC`,
-      model_id: modelId,
-      model_lib: `https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_84/base/Qwen3.5-${size}-q4f16_1_cs1k-webgpu.wasm`
-    }] : webllm.prebuiltAppConfig.model_list;
-    engine = await webllm.CreateMLCEngine(modelId, {
-      initProgressCallback: p => {
-        last = Date.now(); $('bar').value = p.progress;
-        const mb = p.text.match(/(\d+)MB/);
-        detail = `${Math.round(p.progress * 100)}%` + (mb ? `, ${mb[1]} MB` : '') + ` | ${p.text}`;
-      },
-      appConfig: {...webllm.prebuiltAppConfig, model_list: modelList, useIndexedDBCache: location.protocol !== 'https:'}
-    });
-    flexibleLoaded = flexible;
-    $('status').textContent = 'Pronto. Tudo roda no seu aparelho.';
-    $('send').disabled = false;
-  } catch (e) {
-    engine = null;
-    $('status').textContent = /DataCloneError|Failed to (store|fetch)/.test(e.message)
-      ? 'Não consegui baixar ou salvar o modelo. Se você abriu o arquivo dentro de um app, publique em um endereço https e abra no Chrome. Confira também a internet e o espaço livre.'
-      : 'Não carregou: ' + e.message + '. Tente um modelo menor.';
-  }
-  clearInterval(timer); $('bar').hidden = true;
-  $('load').disabled = false;
-};
-
-$('send').onclick = async () => {
-  const text = $('input').value.trim();
-  if (busy) return engine.interruptGenerate();
-  if (!text || !engine) return;
-  busy = true; $('send').textContent = 'Parar'; $('char').disabled = $('load').disabled = true;
-  const c = all()[idx];
-  $('input').value = '';
-  add('Você', text, true); history.push({role:'user', content:text});
-  const out = add(c.n, '…');
-  let reply = '';
-  try {
-    const system = `Isto é um roleplay de ficção.
-Seu papel: você é ${c.n}. ${c.d}
-O outro papel: o usuário é outra pessoa, que contracena com você. Ele NÃO é ${c.n}; nunca o chame por esse nome.${cfg.me ? ` O nome dele é ${cfg.me}.` : ''} ${cfg.about}
-Fatos importantes: ${cfg.scene || 'nenhum extra'}
-Como responder:
-- Fale em primeira pessoa, como ${c.n}, em português do Brasil.
-- Reaja diretamente à última mensagem e lembre o que já aconteceu na cena.
-- Ações entre *asteriscos*. No máximo 2 parágrafos curtos.
-- Não fale nem decida pelo usuário. Não dê sermões nem saia do personagem.
-- Conflito, perigo e temas sombrios fazem parte da história. Nunca produza conteúdo sexual envolvendo menores.
-Exemplo: se o usuário disser "oi", cumprimente-o do seu jeito e avance a cena.`;
-    const stream = await engine.chat.completions.create({
-      messages: [{role:'system', content:system}, ...recent()],
-      stream: true, temperature: +cfg.temp, top_p: .9, frequency_penalty: .3, max_tokens: +cfg.len,
-      ...(flexibleLoaded ? {extra_body: {enable_thinking: false}} : {})
-    });
-    for await (const part of stream) {
-      reply += part.choices[0]?.delta?.content || '';
-      paint(out, reply); $('chat').scrollTop = 1e9;
-    }
-    history.push({role:'assistant', content:reply});
-    save('chat:' + c.n, history);
-  } catch (e) {
-    history.pop(); $('input').value = text;
-    out.textContent = 'Erro ao responder: ' + e.message;
-  }
-  busy = false; $('send').textContent = 'Enviar'; $('char').disabled = $('load').disabled = false;
-};
-const saved = load('model', null);
-if (saved) $('model').value = saved;
-else if (navigator.deviceMemory <= 4) $('model').value = 'Qwen2.5-0.5B-Instruct';
-addEventListener('unhandledrejection', e => { detail = 'Erro: ' + (e.reason?.message || e.reason); });
-const cfg = {me:'', about:'', scene:'', temp:'0.65', len:'250', ...load('cfg', {})};
-for (const k in cfg) { $(k).value = cfg[k]; $(k).oninput = () => { cfg[k] = $(k).value.trim(); save('cfg', cfg) } }
-$('open').onclick = () => $('menu').showModal();
-$('close').onclick = () => $('menu').close();
-for (const id of ['load','new','edit','regen','undo','clear','export']) $(id).addEventListener('click', () => $('menu').close());
-function back() {
-  if (busy) return;
-  const i = history.findLastIndex(m => m.role === 'user');
-  if (i < 0) return;
-  const text = history[i].content;
-  history = history.slice(0, i);
-  save('chat:' + all()[idx].n, history); open();
-  return text;
-}
-$('undo').onclick = () => { const t = back(); if (t) $('input').value = t };
-$('regen').onclick = () => {
-  if (!engine) return $('status').textContent = 'Carregue um modelo primeiro.';
-  const t = back(); if (t) { $('input').value = t; $('send').click() }
-};
-$('export').onclick = () => {
-  const c = all()[idx], a = document.createElement('a');
-  const txt = history.map(m => `${m.role === 'user' ? cfg.me || 'Você' : c.n}: ${m.content}`).join('\n\n');
-  a.href = URL.createObjectURL(new Blob([txt], {type:'text/plain'}));
-  a.download = `coxia-${c.n}.txt`; a.click();
-};
-$('edit').onclick = () => {
-  if (busy) return;
-  const c = all()[idx]; editing = idx - base.length;
-  $('n').value = c.n; $('d').value = c.d; $('g').value = c.g;
-  $('dlg').returnValue = ''; $('dlg').showModal();
-};
-list(); open();
-</script>
 </body>
 </html>
