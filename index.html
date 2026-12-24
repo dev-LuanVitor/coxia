@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Coxia: RP com IA no seu aparelho</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef0f6;--card:#fff;--ink:#1d1b33;--soft:#62607a;--line:#d3d4e2;--acc:#5b3fd1}
+@media(prefers-color-scheme:dark){:root{--bg:#171528;--card:#232039;--ink:#eeecfa;--soft:#a9a5c6;--line:#39355a;--acc:#a58bff}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif;display:flex;flex-direction:column;max-width:720px;margin:auto}
+header,footer{padding:10px 12px}
+header{border-bottom:1px solid var(--line)}
+h1{font:italic 700 1.5rem Georgia,serif;margin:0 0 6px}
+.row{display:flex;gap:8px}
+select,button,input,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px;min-width:0}
+select,textarea{flex:1}
+button{cursor:pointer}
+button.main{background:var(--acc);color:var(--bg);border-color:var(--acc)}
+button:disabled{opacity:.5}
+#status{color:var(--soft);font-size:.85rem;margin-top:6px}
+#chat{flex:1;overflow-y:auto;padding:12px}
+.msg{white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 14px}
+.msg b{display:block;color:var(--acc);font-family:Georgia,serif}
+.msg em{color:var(--soft)}
+.user{margin-left:15%;background:var(--card);border-radius:12px;padding:8px 12px}
+dialog{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:12px;width:min(92vw,480px)}
+dialog input,dialog textarea{width:100%;margin-bottom:8px;background:var(--bg)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Coxia</h1>
+  <div class="row">
+    <select id="model" aria-label="Modelo">
+      <option value="SmolLM2-360M-Instruct">Muito leve (fraco em português)</option>
+      <option value="Qwen2.5-0.5B-Instruct">Leve</option>
+      <option value="Qwen2.5-1.5B-Instruct" selected>Equilibrado (~1 GB)</option>
+      <option value="Llama-3.2-3B-Instruct">Melhor (~2 GB, aparelho forte)</option>
+    </select>
+    <button class="main" id="load">Carregar</button>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <select id="char" aria-label="Personagem"></select>
+    <button id="new">Criar</button>
+    <button id="clear">Recomeçar</button>
+  </div>
+  <progress id="bar" max="1" value="0" hidden style="width:100%"></progress>
+  <div id="status">Escolha um modelo e toque em Carregar. O download acontece só na primeira vez.</div>
+</header>
+<main id="chat"></main>
+<footer class="row">
+  <textarea id="input" rows="2" placeholder="Fale ou aja: *abro a porta*"></textarea>
+  <button class="main" id="send" disabled>Enviar</button>
+</footer>
+<dialog id="dlg">
+  <form method="dialog">
+    <input id="n" placeholder="Nome" maxlength="40">
+    <textarea id="d" rows="4" placeholder="Personalidade, história, cenário e jeito de falar"></textarea>
+    <textarea id="g" rows="2" placeholder="Primeira fala"></textarea>
+    <div class="row"><button class="main" value="ok">Salvar personagem</button><button value="no">Cancelar</button></div>
+  </form>
+</dialog>
+<script type="module">
+const $ = id => document.getElementById(id);
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
+const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} };
+
+const base = [
+ {n:'Iara', d:'Capitã adulta de um navio voador. Sarcástica, corajosa, leal. Cenário: céu de um mundo de ilhas flutuantes.', g:'*ajusta o leme sem olhar para trás* Clandestino no meu navio? Me dê um bom motivo para não te deixar na próxima ilha.'},
+ {n:'Detetive Braga', d:'Detetive veterano, adulto, observador e seco. Cenário: cidade chuvosa nos anos 1950, um caso de desaparecimento.', g:'*apaga o abajur pela metade* Sente-se. Comece pelo último lugar onde a viu.'},
+ {n:'Morwen', d:'Bruxa adulta que cuida de uma loja de poções. Gentil, excêntrica, guarda segredos.', g:'*um frasco borbulha atrás dela* Ah, um rosto novo! Veio comprar ou veio fugir de alguma coisa?'}
+];
+let custom = load('chars', []), engine = null, busy = false, history = [], idx = 0, last = 0, timer;
+const all = () => [...base, ...custom];
+
+function add(who, text, mine) {
+  const el = document.createElement('div');
+  el.className = 'msg' + (mine ? ' user' : '');
+  const b = document.createElement('b'); b.textContent = who;
+  const body = document.createElement('span');
+  el.append(b, body); paint(body, text);
+  $('chat').append(el); $('chat').scrollTop = 1e9;
+  return body;
+}
+function paint(el, text) {
+  el.replaceChildren(...text.split(/(\*[^*]+\*)/).map(p => {
+    if (!/^\*[^*]+\*$/.test(p)) return document.createTextNode(p);
+    const e = document.createElement('em'); e.textContent = p.slice(1,-1); return e;
+  }));
+}
+function open() {
+  const c = all()[idx];
+  history = load('chat:' + c.n, [{role:'assistant', content:c.g}]);
+  $('chat').replaceChildren();
+  history.forEach(m => add(m.role === 'user' ? 'Você' : c.n, m.content, m.role === 'user'));
+}
+function recent() {
+  let size = 0, i = history.length;
+  while (i > 0 && size + history[i-1].content.length < 6000) size += history[--i].content.length;
+  return history.slice(Math.min(i, history.length - 1));
+}
+function list() {
+  $('char').replaceChildren(...all().map((c,i) => new Option(c.n, i)));
+  $('char').value = idx;
+}
+
+$('char').onchange = e => { idx = +e.target.value; open() };
+$('clear').onclick = () => { if (!busy) { save('chat:' + all()[idx].n, undefined ?? null); open() } };
+$('new').onclick = () => { if (!busy) $('dlg').showModal() };
+$('dlg').onclose = () => {
+  const n = $('n').value.trim(), d = $('d').value.trim();
+  if ($('dlg').returnValue !== 'ok' || !n || !d) return;
+  custom.push({n, d, g: $('g').value.trim() || '*olha para você* Olá.'});
+  save('chars', custom); idx = all().length - 1; list(); open();
+};
+
+$('load').onclick = async () => {
+  if (!navigator.gpu) return $('status').textContent = 'Este navegador não tem WebGPU. Use um Chrome ou Edge atualizado.';
+  $('load').disabled = true; $('send').disabled = true;
+  try {
+    const gpu = await navigator.gpu.requestAdapter();
+    if (!gpu) throw new Error('GPU não disponível');
+    const quant = gpu.features.has('shader-f16') ? 'q4f16_1' : 'q4f32_1';
+    $('status').textContent = 'Preparando…';
+    save('model', $('model').value);
+    navigator.storage?.persist?.().catch(() => {});
+    $('bar').hidden = false; $('bar').value = 0; last = Date.now();
+    clearInterval(timer);
+    timer = setInterval(() => {
+      if (Date.now() - last > 90000) $('status').textContent = 'Sem avanço há mais de 1 minuto. Confira o Wi-Fi e o espaço livre, ou recarregue e tente um modelo menor.';
+    }, 5000);
+    const webllm = await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm');
+    if (engine) await engine.unload();
+    engine = await webllm.CreateMLCEngine(`${$('model').value}-${quant}-MLC`, {
+      initProgressCallback: p => {
+        last = Date.now(); $('bar').value = p.progress;
+        const mb = p.text.match(/(\d+)MB/);
+        $('status').textContent = `Carregando o modelo: ${Math.round(p.progress * 100)}%` + (mb ? ` (${mb[1]} MB)` : '') + '. Deixe a tela ligada.';
+      },
+      appConfig: {...webllm.prebuiltAppConfig, useIndexedDBCache: true}
+    });
+    $('status').textContent = 'Pronto. Tudo roda no seu aparelho.';
+    $('send').disabled = false;
+  } catch (e) {
+    engine = null;
+    $('status').textContent = /DataCloneError|Failed to (store|fetch)/.test(e.message)
+      ? 'Não consegui baixar ou salvar o modelo. Se você abriu o arquivo dentro de um app, publique em um endereço https e abra no Chrome. Confira também a internet e o espaço livre.'
+      : 'Não carregou: ' + e.message + '. Tente um modelo menor.';
+  }
+  clearInterval(timer); $('bar').hidden = true;
+  $('load').disabled = false;
+};
+
+$('send').onclick = async () => {
+  const text = $('input').value.trim();
+  if (busy) return engine.interruptGenerate();
+  if (!text || !engine) return;
+  busy = true; $('send').textContent = 'Parar'; $('char').disabled = $('load').disabled = true;
+  const c = all()[idx];
+  $('input').value = '';
+  add('Você', text, true); history.push({role:'user', content:text});
+  const out = add(c.n, '…');
+  let reply = '';
+  try {
+    const system = `Você interpreta ${c.n} em um roleplay. ${c.d}\nResponda em português, sempre como ${c.n}, com ações entre *asteriscos*, em no máximo 2 parágrafos curtos. Nunca fale nem decida pelo usuário. Nunca produza conteúdo sexual envolvendo menores.`;
+    const stream = await engine.chat.completions.create({
+      messages: [{role:'system', content:system}, ...recent()],
+      stream: true, temperature: .75, top_p: .9, frequency_penalty: .5, presence_penalty: .3, max_tokens: 250
+    });
+    for await (const part of stream) {
+      reply += part.choices[0]?.delta?.content || '';
+      paint(out, reply); $('chat').scrollTop = 1e9;
+    }
+    history.push({role:'assistant', content:reply});
+    save('chat:' + c.n, history);
+  } catch (e) {
+    history.pop(); $('input').value = text;
+    out.textContent = 'Erro ao responder: ' + e.message;
+  }
+  busy = false; $('send').textContent = 'Enviar'; $('char').disabled = $('load').disabled = false;
+};
+const saved = load('model', null);
+if (saved) $('model').value = saved;
+else if (navigator.deviceMemory <= 4) $('model').value = 'Qwen2.5-0.5B-Instruct';
+list(); open();
+</script>
+</body>
+</html>
