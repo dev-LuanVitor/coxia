@@ -59,6 +59,8 @@ input[type=range]{accent-color:var(--acc)}
       <option value="Qwen2.5-0.5B-Instruct">Leve</option>
       <option value="Qwen2.5-1.5B-Instruct" selected>Equilibrado (~1 GB)</option>
       <option value="Llama-3.2-3B-Instruct">Melhor (~2 GB)</option>
+      <option value="Qwen3.5-4B-compute">RP flexível 4B (download ~2,4 GB; GPU ~3,8 GB)</option>
+      <option value="Qwen3.5-9B-compute">RP flexível 9B (download ~5,1 GB; GPU ~6,3 GB)</option>
     </select>
     <button class="main" id="load">Carregar</button>
   </details>
@@ -107,7 +109,7 @@ const base = [
  {n:'Detetive Braga', d:'Detetive veterano, adulto, observador e seco. Cenário: cidade chuvosa nos anos 1950, um caso de desaparecimento.', g:'*apaga o abajur pela metade* Sente-se. Comece pelo último lugar onde a viu.'},
  {n:'Morwen', d:'Bruxa adulta que cuida de uma loja de poções. Gentil, excêntrica, guarda segredos.', g:'*um frasco borbulha atrás dela* Ah, um rosto novo! Veio comprar ou veio fugir de alguma coisa?'}
 ];
-let custom = load('chars', []), engine = null, busy = false, history = [], idx = 0, last = 0, editing = -1, timer, detail = '';
+let custom = load('chars', []), engine = null, flexibleLoaded = false, busy = false, history = [], idx = 0, last = 0, editing = -1, timer, detail = '';
 const all = () => [...base, ...custom];
 
 function add(who, text, mine) {
@@ -166,6 +168,9 @@ $('load').onclick = async () => {
   try {
     const gpu = await navigator.gpu.requestAdapter();
     if (!gpu) throw new Error('GPU não disponível');
+    const selected = $('model').value;
+    const flexible = /^Qwen3\.5-(4B|9B)-compute$/.test(selected);
+    if (flexible && !gpu.features.has('shader-f16')) throw new Error('O modelo RP flexível precisa de uma GPU com shader-f16. Tente um modelo menor');
     const quant = gpu.features.has('shader-f16') ? 'q4f16_1' : 'q4f32_1';
     $('status').textContent = 'Preparando…';
     save('model', $('model').value);
@@ -177,16 +182,26 @@ $('load').onclick = async () => {
       const idle = Math.round((Date.now() - last) / 1000);
       $('status').textContent = `v6 | ${Math.round((Date.now() - start) / 1000)} s | ${detail}` + (idle > 90 ? ` | Sem avanço há ${idle} s. Confira a rede ou recarregue e tente o modelo Leve.` : '');
     }, 1000);
-    const webllm = await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm');
+    const webllm = flexible
+      ? await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.84/+esm')
+      : await import('https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.79/+esm');
     if (engine) await engine.unload();
-    engine = await webllm.CreateMLCEngine(`${$('model').value}-${quant}-MLC`, {
+    const size = flexible ? selected.match(/-(4B|9B)-/)[1] : '';
+    const modelId = flexible ? `Qwen3.5-${size}-compute-q4f16_1-MLC` : `${selected}-${quant}-MLC`;
+    const modelList = flexible ? [...webllm.prebuiltAppConfig.model_list, {
+      model: `https://huggingface.co/Leyten/Qwen3.5-${size}-compute-q4f16_1-MLC`,
+      model_id: modelId,
+      model_lib: `https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_84/base/Qwen3.5-${size}-q4f16_1_cs1k-webgpu.wasm`
+    }] : webllm.prebuiltAppConfig.model_list;
+    engine = await webllm.CreateMLCEngine(modelId, {
       initProgressCallback: p => {
         last = Date.now(); $('bar').value = p.progress;
         const mb = p.text.match(/(\d+)MB/);
         detail = `${Math.round(p.progress * 100)}%` + (mb ? `, ${mb[1]} MB` : '') + ` | ${p.text}`;
       },
-      appConfig: {...webllm.prebuiltAppConfig, useIndexedDBCache: location.protocol !== 'https:'}
+      appConfig: {...webllm.prebuiltAppConfig, model_list: modelList, useIndexedDBCache: location.protocol !== 'https:'}
     });
+    flexibleLoaded = flexible;
     $('status').textContent = 'Pronto. Tudo roda no seu aparelho.';
     $('send').disabled = false;
   } catch (e) {
@@ -223,7 +238,8 @@ Como responder:
 Exemplo: se o usuário disser "oi", cumprimente-o do seu jeito e avance a cena.`;
     const stream = await engine.chat.completions.create({
       messages: [{role:'system', content:system}, ...recent()],
-      stream: true, temperature: +cfg.temp, top_p: .9, frequency_penalty: .3, max_tokens: +cfg.len
+      stream: true, temperature: +cfg.temp, top_p: .9, frequency_penalty: .3, max_tokens: +cfg.len,
+      ...(flexibleLoaded ? {extra_body: {enable_thinking: false}} : {})
     });
     for await (const part of stream) {
       reply += part.choices[0]?.delta?.content || '';
